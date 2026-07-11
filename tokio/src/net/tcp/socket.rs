@@ -836,7 +836,21 @@ impl TcpSocket {
     /// ```
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream> {
         if let Err(err) = self.inner.connect(&addr.into()) {
-            #[cfg(not(windows))]
+            // On a real PS Vita a non-blocking connect() correctly reports EINPROGRESS while
+            // still completing, matching every other non-Windows target. Vita3K (a PC emulator
+            // for the Vita) runs its sceNet HLE on top of Windows sockets, and Windows reports
+            // WSAEWOULDBLOCK for this same situation instead of the POSIX-conventional
+            // EINPROGRESS. Vita3K's own errno-translation layer forwards that as
+            // EAGAIN/EWOULDBLOCK rather than rewriting it to EINPROGRESS the way real hardware
+            // does, so accept either value as "still connecting" there.
+            #[cfg(target_os = "vita")]
+            if !matches!(
+                err.raw_os_error(),
+                Some(libc::EINPROGRESS) | Some(libc::EAGAIN) | Some(libc::EWOULDBLOCK)
+            ) {
+                return Err(err);
+            }
+            #[cfg(all(not(windows), not(target_os = "vita")))]
             if err.raw_os_error() != Some(libc::EINPROGRESS) {
                 return Err(err);
             }
